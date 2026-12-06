@@ -1,0 +1,5 @@
+*.obj
+*.out
+*.map
+build/
+tests/*.o

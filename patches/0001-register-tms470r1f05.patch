@@ -1,0 +1,39 @@
+diff --git a/src/flash/nor/Makefile.am b/src/flash/nor/Makefile.am
+index 5c4737f7a..dbde44cad 100644
+--- a/src/flash/nor/Makefile.am
++++ b/src/flash/nor/Makefile.am
+@@ -81,6 +81,10 @@ NOR_DRIVERS = \
+ 	%D%/str9xpec.c \
+ 	%D%/swm050.c \
+ 	%D%/tms470.c \
++	%D%/tms470r1f05.c \
++	%D%/tms470r1f05_keys.c \
++	%D%/tms470r1f05_layout.c \
++	%D%/tms470r1f05_psa.c \
+ 	%D%/virtual.c \
+ 	%D%/w600.c \
+ 	%D%/xcf.c \
+diff --git a/src/flash/nor/driver.h b/src/flash/nor/driver.h
+index afb73a3fb..9a78c5257 100644
+--- a/src/flash/nor/driver.h
++++ b/src/flash/nor/driver.h
+@@ -312,6 +312,7 @@ extern const struct flash_driver str9x_flash;
+ extern const struct flash_driver str9xpec_flash;
+ extern const struct flash_driver swm050_flash;
+ extern const struct flash_driver tms470_flash;
++extern const struct flash_driver tms470r1f05_flash;
+ extern const struct flash_driver virtual_flash;
+ extern const struct flash_driver w600_flash;
+ extern const struct flash_driver xcf_flash;
+diff --git a/src/flash/nor/drivers.c b/src/flash/nor/drivers.c
+index 094b5a76b..87121e131 100644
+--- a/src/flash/nor/drivers.c
++++ b/src/flash/nor/drivers.c
+@@ -91,6 +91,7 @@ static const struct flash_driver * const flash_drivers[] = {
+ 	&str9xpec_flash,
+ 	&swm050_flash,
+ 	&tms470_flash,
++	&tms470r1f05_flash,
+ 	&virtual_flash,
+ 	&w600_flash,
+ 	&xcf_flash,

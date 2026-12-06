@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# Host tests, the OpenOCD build with the driver, and the dummy-adapter
+# smoke test. The stub .inc-vs-ELF check runs only where armcl is present
+# (TI's download is click-through, so CI does not fetch it); the checked-in
+# .inc is the artifact of record.
+name: ci
+on: [push, pull_request]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential automake autoconf libtool \
+            pkg-config libusb-1.0-0-dev libftdi1-dev libhidapi-dev texinfo \
+            python3 git
+      - name: Host unit tests and lints
+        run: make -C tests check
+      - name: Build OpenOCD with the driver
+        run: ./build-openocd.sh
+      - name: Dummy-adapter smoke test
+        run: tests/smoke_dummy.sh
