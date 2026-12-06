@@ -1,0 +1,169 @@
+diff --git a/src/target/arm7_9_common.c b/src/target/arm7_9_common.c
+index 9e285b1b0..364191ce5 100644
+--- a/src/target/arm7_9_common.c
++++ b/src/target/arm7_9_common.c
+@@ -2810,6 +2810,135 @@ COMMAND_HANDLER(handle_arm7_9_dcc_downloads_command)
+ 	return ERROR_OK;
+ }
+ 
++/*
++ * Live debug-comms-channel access while the core RUNS.
++ *
++ * The ARM7TDMI comms registers (EmbeddedICE 4 = control, 5 = data) sit on
++ * scan chain 2, which is reachable without entering debug state.  These
++ * commands give a script a raw word pipe to firmware that services CP14
++ * c0/c1 from its main loop.  Keep "target_request debugmsgs" disabled: its
++ * timer callback would consume the target's words.
++ *
++ * Control register: bit 0 R = a host word waits for the target,
++ * bit 1 W = a target word waits for the host, bits 31:28 = DCC version.
++ */
++static int arm7_9_dcc_read_ctrl(struct arm7_9_common *arm7_9, uint32_t *ctrl)
++{
++	struct reg *dcc_control = &arm7_9->eice_cache->reg_list[EICE_COMMS_CTRL];
++
++	embeddedice_read_reg(dcc_control);
++	int retval = jtag_execute_queue();
++	if (retval != ERROR_OK)
++		return retval;
++	*ctrl = buf_get_u32(dcc_control->value, 0, 32);
++	return ERROR_OK;
++}
++
++static struct arm7_9_common *arm7_9_dcc_target(struct command_invocation *cmd)
++{
++	struct target *target = get_current_target(CMD_CTX);
++	struct arm7_9_common *arm7_9 = target_to_arm7_9(target);
++
++	if (!is_arm7_9(arm7_9)) {
++		command_print(CMD, "current target isn't an ARM7/ARM9 target");
++		return NULL;
++	}
++	if (!target_was_examined(target)) {
++		command_print(CMD, "target %s not examined", target_name(target));
++		return NULL;
++	}
++	if (target->dbg_msg_enabled)
++		LOG_WARNING("target_request debugmsgs is enabled; it will steal DCC words");
++	return arm7_9;
++}
++
++COMMAND_HANDLER(handle_arm7_9_dcc_status_command)
++{
++	if (CMD_ARGC != 0)
++		return ERROR_COMMAND_SYNTAX_ERROR;
++	struct arm7_9_common *arm7_9 = arm7_9_dcc_target(CMD);
++	if (!arm7_9)
++		return ERROR_TARGET_INVALID;
++
++	uint32_t ctrl;
++	int retval = arm7_9_dcc_read_ctrl(arm7_9, &ctrl);
++	if (retval != ERROR_OK)
++		return retval;
++	command_print(CMD, "0x%08" PRIx32, ctrl);
++	return ERROR_OK;
++}
++
++/* arm7_9 dcc_write <word>...: each word waits (500 ms) for R to clear first. */
++COMMAND_HANDLER(handle_arm7_9_dcc_write_command)
++{
++	if (CMD_ARGC == 0)
++		return ERROR_COMMAND_SYNTAX_ERROR;
++	struct arm7_9_common *arm7_9 = arm7_9_dcc_target(CMD);
++	if (!arm7_9)
++		return ERROR_TARGET_INVALID;
++
++	for (unsigned int i = 0; i < CMD_ARGC; i++) {
++		uint32_t word;
++		COMMAND_PARSE_NUMBER(u32, CMD_ARGV[i], word);
++
++		/* Wait for R to clear by reading COMMS_CTRL.
++		 * NOT embeddedice_handshake(): it addresses COMMS_DATA and tests the
++		 * captured DATA word, so on a target that is also sending it consumes
++		 * the target's word (clears W, word lost) and reads that word's
++		 * bit 0 as "R". Measured on a TMS470R1 ARM7TDMI: the reply
++		 * 0xD5810001 was eaten and the wait timed out on its bit 0. */
++		int64_t then = timeval_ms() + 500;
++		uint32_t ctrl;
++		int retval;
++		for (;;) {
++			retval = arm7_9_dcc_read_ctrl(arm7_9, &ctrl);
++			if (retval != ERROR_OK)
++				return retval;
++			if (!(ctrl & (1u << EICE_COMM_CTRL_RBIT)))
++				break;
++			if (timeval_ms() > then) {
++				command_print(CMD, "dcc_write: target did not take word %u "
++					"(R still set), %u written", i, i);
++				return ERROR_TARGET_TIMEOUT;
++			}
++		}
++		retval = embeddedice_send(&arm7_9->jtag_info, &word, 1);
++		if (retval == ERROR_OK)
++			retval = jtag_execute_queue();
++		if (retval != ERROR_OK)
++			return retval;
++	}
++	return ERROR_OK;
++}
++
++/* arm7_9 dcc_read [max]: drain up to max (default 64) words while W is set. */
++COMMAND_HANDLER(handle_arm7_9_dcc_read_command)
++{
++	unsigned int max = 64;
++
++	if (CMD_ARGC > 1)
++		return ERROR_COMMAND_SYNTAX_ERROR;
++	if (CMD_ARGC == 1)
++		COMMAND_PARSE_NUMBER(uint, CMD_ARGV[0], max);
++	struct arm7_9_common *arm7_9 = arm7_9_dcc_target(CMD);
++	if (!arm7_9)
++		return ERROR_TARGET_INVALID;
++
++	for (unsigned int n = 0; n < max; n++) {
++		uint32_t ctrl, word;
++		int retval = arm7_9_dcc_read_ctrl(arm7_9, &ctrl);
++		if (retval != ERROR_OK)
++			return retval;
++		if (!(ctrl & (1u << EICE_COMM_CTRL_WBIT)))
++			break;
++		retval = embeddedice_receive(&arm7_9->jtag_info, &word, 1);
++		if (retval != ERROR_OK)
++			return retval;
++		command_print_sameline(CMD, "%s0x%08" PRIx32, n ? " " : "", word);
++	}
++	return ERROR_OK;
++}
++
+ static int arm7_9_setup_semihosting(struct target *target, int enable)
+ {
+ 	struct arm7_9_common *arm7_9 = target_to_arm7_9(target);
+@@ -2895,6 +3024,28 @@ static const struct command_registration arm7_9_any_command_handlers[] = {
+ 		.usage = "['enable'|'disable']",
+ 		.help = "use DCC downloads for larger memory writes",
+ 	},
++	{
++		.name = "dcc_status",
++		.handler = handle_arm7_9_dcc_status_command,
++		.mode = COMMAND_EXEC,
++		.usage = "",
++		.help = "read the DCC control register (works while running)",
++	},
++	{
++		.name = "dcc_write",
++		.handler = handle_arm7_9_dcc_write_command,
++		.mode = COMMAND_EXEC,
++		.usage = "word [word ...]",
++		.help = "send words to the target over the DCC, waiting for "
++			"the target to take each one",
++	},
++	{
++		.name = "dcc_read",
++		.handler = handle_arm7_9_dcc_read_command,
++		.mode = COMMAND_EXEC,
++		.usage = "[max]",
++		.help = "drain up to max (default 64) target words from the DCC",
++	},
+ 	COMMAND_REGISTRATION_DONE
+ };
+ const struct command_registration arm7_9_command_handlers[] = {

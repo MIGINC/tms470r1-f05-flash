@@ -78,5 +78,14 @@ else
 	echo "ok: psa_file matches the host unit-test map"
 fi
 
+# --- live-DCC commands (patches/0002; skip with DCC=0 to match the build) ---
+if [ "${DCC:-1}" != 0 ]; then
+	out=$("$OOCD" "${DUMMY[@]}" "${TWO_TAPS[@]}" -c "help arm7_9" -c "shutdown" 2>&1)
+	for c in dcc_status dcc_write dcc_read; do
+		grep -q "arm7_9 $c" <<<"$out" || fail "arm7_9 $c not registered"
+	done
+	echo "ok: arm7_9 dcc_status/dcc_write/dcc_read registered"
+fi
+
 [ $rc -eq 0 ] && echo "PASS: dummy-adapter smoke test"
 exit $rc

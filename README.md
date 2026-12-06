@@ -85,6 +85,39 @@ Prefix `tms470r1f05`; `<bank>` is the OpenOCD bank number.
 it compares signatures and reflashes only the sectors that differ.
 `help tms470r1f05` lists everything.
 
+## Live DCC while the core runs
+
+The build also adds three `arm7_9` commands that use the ARM7TDMI debug
+comms channel (DCC). They work while the core runs, so no halt is
+needed. (`DCC=0 ./build-openocd.sh` leaves them out.)
+
+| Command | Purpose |
+|---|---|
+| `arm7_9 dcc_status` | Read the DCC control register (bit 0: a host word is waiting, bit 1: a target word is waiting). |
+| `arm7_9 dcc_write <word>...` | Send words. Waits up to 500 ms for the core to take each one. |
+| `arm7_9 dcc_read [max]` | Read up to `max` (default 64) waiting target words. Returns a Tcl list. |
+
+The firmware must poll CP14 from its main loop.
+[`examples/dcc/dcc_cp14.asm`](examples/dcc/dcc_cp14.asm) has the three
+accessors. A minimal echo loop:
+
+```c
+if (dcc_ctrl() & 1) {            /* host word waiting */
+    unsigned w = dcc_rd();
+    while (dcc_ctrl() & 2) {}    /* last reply not read yet */
+    dcc_wr(w);
+}
+```
+
+- Keep `target_request debugmsgs` disabled. Its poll consumes the
+  target's words.
+- Measured on a VF67A at 1 MHz TCK: about 650 words/s in each direction.
+  The limit is one JTAG round trip per word.
+- Upstream's `embeddedice_handshake()` is not used. It reads the data
+  register, not the control register. If the core is also sending, it
+  consumes the core's word and reads that word's bit 0 as "R". The
+  patch polls the control register instead.
+
 ## More
 
 - [`docs/bench.md`](docs/bench.md): what was measured on silicon.
