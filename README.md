@@ -16,7 +16,7 @@ flash API code. See [`docs/provenance.md`](docs/provenance.md).
 
 ```bash
 sudo apt install build-essential automake libtool pkg-config \
-    libusb-1.0-0-dev libftdi1-dev libhidapi-dev texinfo
+    libusb-1.0-0-dev libftdi1-dev libhidapi-dev libjim-dev texinfo
 ./build-openocd.sh        # pinned upstream OpenOCD + this driver -> build/install/
 ```
 
